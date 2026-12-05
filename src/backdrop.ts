@@ -629,6 +629,43 @@ const frameStamp = () => {
   return stamp;
 };
 
+// Firefox keeps 2D canvases on the GPU and reads one back every time it is
+// copied into a CPU-backed canvas or uploaded to WebGL. There, the glass capture
+// is CPU-backed (one cheap upload), and each live source (a canvas or a video)
+// is read back once per frame into a shared copy that every glass then draws
+// from, instead of once per glass. Chrome and Safari copy GPU canvases cheaply.
+export const CPU_CAPTURE = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent);
+
+type Snapshot = { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; stamp: number };
+const snapshots = new WeakMap<HTMLCanvasElement | HTMLVideoElement, Snapshot>();
+
+const liveSource = (source: HTMLCanvasElement | HTMLVideoElement): CanvasImageSource => {
+  if (!CPU_CAPTURE) return source;
+  const w = source instanceof HTMLVideoElement ? source.videoWidth : source.width;
+  const h = source instanceof HTMLVideoElement ? source.videoHeight : source.height;
+  if (w < 1 || h < 1) return source;
+  let snap = snapshots.get(source);
+  if (!snap) {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return source;
+    snap = { canvas, ctx, stamp: -1 };
+    snapshots.set(source, snap);
+  }
+  const now = frameStamp();
+  if (snap.stamp !== now) {
+    if (snap.canvas.width !== w || snap.canvas.height !== h) {
+      snap.canvas.width = w;
+      snap.canvas.height = h;
+    } else {
+      snap.ctx.clearRect(0, 0, w, h);
+    }
+    snap.ctx.drawImage(source, 0, 0);
+    snap.stamp = now;
+  }
+  return snap.canvas;
+};
+
 // The cheap half of a capture: what overlaps the glass, in paint order, plus a
 // fingerprint of everything that affects the picture. No pixels are touched.
 export const collectBackdrop = (
@@ -793,20 +830,21 @@ export const paintBackdrop = (ctx: CanvasRenderingContext2D, backdrop: Backdrop,
         const frame = frameOf(node, rect);
         const at = inFrame(ctx, frame);
         clipOwnRadius(ctx, node, frame, at, entry.radius);
-        ctx.drawImage(node as HTMLCanvasElement, at.x, at.y, at.w, at.h);
+        ctx.drawImage(liveSource(node as HTMLCanvasElement), at.x, at.y, at.w, at.h);
       } else if (kind === 'video') {
         const video = node as HTMLVideoElement;
         const frame = frameOf(node, rect);
         const at = inFrame(ctx, frame);
         clipOwnRadius(ctx, node, frame, at, entry.radius);
         const fit = getComputedStyle(video).objectFit;
+        const source = liveSource(video);
         if (fit === 'cover' && video.videoWidth > 0) {
           const s = Math.max(at.w / video.videoWidth, at.h / video.videoHeight);
           const sw = at.w / s;
           const sh = at.h / s;
-          ctx.drawImage(video, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, at.x, at.y, at.w, at.h);
+          ctx.drawImage(source, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, at.x, at.y, at.w, at.h);
         } else {
-          ctx.drawImage(video, at.x, at.y, at.w, at.h);
+          ctx.drawImage(source, at.x, at.y, at.w, at.h);
         }
       } else if (kind === 'image') {
         const img = node as HTMLImageElement;
