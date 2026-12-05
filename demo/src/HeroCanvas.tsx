@@ -91,10 +91,14 @@ export const HeroCanvas = forwardRef<HeroCanvasHandle>(function HeroCanvas(_prop
 
     // The spectrum is drawn at quarter resolution and scaled up: a cheap way
     // to get the soft, out-of-focus bands of light cast across a room.
-    const SOFT = 0.25;
+    // Firefox runs canvas blur filters on the CPU, slow enough to drop frames
+    // under the glass: there the spectrum skips the blur and is drawn smaller
+    // instead, so scaling it up softens it about as much.
+    const slowFilters = /firefox/i.test(navigator.userAgent);
+    const SOFT = slowFilters ? 0.1 : 0.25;
     const spec = document.createElement('canvas');
     const sctx = spec.getContext('2d')!;
-    const canBlur = 'filter' in sctx;
+    const canBlur = 'filter' in sctx && !slowFilters;
     // The light inside the lens: half resolution, softer than the page but
     // crisper than the spread-out spectrum.
     const HALF = 0.5;

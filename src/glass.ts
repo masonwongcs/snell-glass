@@ -1,4 +1,5 @@
 import {
+  CPU_CAPTURE,
   collectBackdrop,
   paintBackdrop,
   registerGlassTone,
@@ -57,6 +58,9 @@ export type Glass = {
   /** Stops rendering and removes everything the glass added. */
   destroy: () => void;
 };
+
+// See CPU_CAPTURE: in Firefox a GPU canvas costs ~3-6 ms per texImage2D.
+const CAPTURE_CONTEXT: CanvasRenderingContext2DSettings = { willReadFrequently: CPU_CAPTURE };
 
 const DEFAULTS = {
   tone: 'light' as const,
@@ -220,7 +224,7 @@ export const createGlass = (element: HTMLElement, initial: GlassOptions = {}): G
   const fboA = gl.createFramebuffer()!;
   const fboB = gl.createFramebuffer()!;
   let capture = document.createElement('canvas');
-  let captureCtx = capture.getContext('2d');
+  let captureCtx = capture.getContext('2d', CAPTURE_CONTEXT);
   if (!captureCtx) return fail();
 
   const uniform = (name: string) => gl.getUniformLocation(program, name);
@@ -376,7 +380,7 @@ export const createGlass = (element: HTMLElement, initial: GlassOptions = {}): G
         // A tainted source slipped through: start over with a clean canvas.
         console.warn('[snell-glass] backdrop upload failed:', error);
         capture = document.createElement('canvas');
-        captureCtx = capture.getContext('2d');
+        captureCtx = capture.getContext('2d', CAPTURE_CONTEXT);
         lastSignature = '';
         return;
       }
