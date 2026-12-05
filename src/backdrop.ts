@@ -476,10 +476,34 @@ const rebuildScene = () => {
   const selector = [BASE_SELECTOR, ...[...painters].map((p) => p.selector)].join(', ');
   const behind: SceneEntry[] = [];
   const front: SceneEntry[] = [];
+  // Text containers already drawn, so what's nested in one can go underneath it.
+  const textEntries = new Map<Element, { list: SceneEntry[]; entry: SceneEntry }>();
   document.querySelectorAll<HTMLElement>(selector).forEach((node) => {
     if (node.closest('[data-glass-ignore]')) return;
     if (node instanceof HTMLCanvasElement && node.hasAttribute('data-snell-surface')) return;
-    if (node.closest('[data-glass-text]') !== node && node.closest('[data-glass-text]')) return;
+    // Inside a text container its words are already drawn by that container,
+    // but its own fill or media isn't: add those just below the container's text
+    // (a code block's background, an inline image), never its words again.
+    const textHost = node.parentElement?.closest('[data-glass-text]');
+    if (textHost) {
+      const host = textEntries.get(textHost);
+      if (!host) return;
+      const nested: SceneEntry[] = [];
+      const clips = clipsFrom(node.parentElement);
+      const isBehind = host.entry.behind;
+      if (node instanceof HTMLImageElement) nested.push({ node, kind: 'image', clips, behind: isBehind });
+      else if (node instanceof HTMLCanvasElement) nested.push({ node, kind: 'canvas', clips, behind: isBehind });
+      else if (node instanceof HTMLVideoElement) nested.push({ node, kind: 'video', clips, behind: isBehind });
+      else if (node.hasAttribute('data-glass-box')) {
+        const box = boxStyleOf(node);
+        if (box) nested.push({ node, kind: 'box', clips, behind: isBehind, box });
+      }
+      for (const item of nested) {
+        if (item.kind !== 'box') item.radius = parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0;
+        host.list.splice(host.list.indexOf(host.entry), 0, item);
+      }
+      return;
+    }
     let entry: SceneEntry | null = null;
     const clips = clipsFrom(node.parentElement);
     const isBehind = stackSide(node) ?? false;
@@ -499,7 +523,11 @@ const rebuildScene = () => {
     if (entry && (entry.kind === 'image' || entry.kind === 'canvas' || entry.kind === 'video')) {
       entry.radius = parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0;
     }
-    if (entry) (isBehind ? behind : front).push(entry);
+    if (entry) {
+      const list = isBehind ? behind : front;
+      list.push(entry);
+      if (entry.kind === 'text') textEntries.set(node, { list, entry });
+    }
   });
   scene.entries = behind.concat(front);
   const bg = getComputedStyle(document.body).backgroundColor;

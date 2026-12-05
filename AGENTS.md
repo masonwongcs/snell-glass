@@ -27,6 +27,9 @@ Before you finish, look at what sits behind every glass you add, and handle each
 | DOM in 3D perspective                             | not drawn: render it to a `<canvas>`                                    |
 | content that must NOT show through                | add `data-glass-ignore` (skips the element and its subtree)             |
 
+Tagging a whole article with `data-glass-text` is fine: images and `data-glass-box` fills nested inside it are
+still drawn, under its text.
+
 A glass never captures its own element or children (they sit on top of it), so tagging them only matters to other glasses.
 
 ## Install and use

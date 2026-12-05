@@ -103,7 +103,8 @@ Only content inside the `backdrop` option (default `document.body`) is considere
 ```
 
 `data-glass-text` on a container draws all the text inside it, so tag a section's heading block once rather than
-every line. Glass over a big, mostly-plain page costs little; the price is paid per tagged element that sits
+every line. Images, canvases, videos and `data-glass-box` fills inside it (a code block, a callout) are drawn
+under that text. Glass over a big, mostly-plain page costs little; the price is paid per tagged element that sits
 behind a glass.
 
 ### Troubleshooting
