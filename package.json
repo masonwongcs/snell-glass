@@ -1,18 +1,40 @@
 {
   "name": "snell-glass",
   "version": "0.1.0",
-  "description": "Liquid glass for the web: real Snell's-law refraction over live content, in every modern browser, Safari included.",
+  "description": "Liquid glass effect for the web (Apple-style liquid glass UI): real Snell's-law refraction, dispersion and rim light over live content in WebGL2, for React or plain JS, in every modern browser, Safari included.",
   "keywords": [
-    "glass",
+    "liquid glass",
     "liquid-glass",
-    "refraction",
-    "webgl",
+    "liquidglass",
+    "apple liquid glass",
+    "ios 26",
+    "glass",
+    "glass effect",
     "glassmorphism",
-    "backdrop",
-    "safari",
-    "react"
+    "frosted glass",
+    "refraction",
+    "snell",
+    "dispersion",
+    "chromatic aberration",
+    "lens",
+    "backdrop-filter",
+    "webgl",
+    "webgl2",
+    "shader",
+    "react",
+    "react component",
+    "ui"
   ],
   "license": "MIT",
+  "author": "Mason Wong",
+  "homepage": "https://www.masonwongcs.com/snell-glass",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/masonwongcs/snell-glass.git"
+  },
+  "bugs": {
+    "url": "https://github.com/masonwongcs/snell-glass/issues"
+  },
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.cjs",
@@ -31,7 +53,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "AGENTS.md"
   ],
   "scripts": {
     "dev": "vite --config demo/vite.config.ts",

@@ -8,6 +8,21 @@ type LensProps = {
   bounds: React.RefObject<HTMLElement | null>;
   /** What it drifts over when left alone (the headline). */
   track: React.RefObject<HTMLElement | null>;
+  /** Called every frame with the lens circle (area coordinates), before the glass renders. */
+  onFrame?: (lens: { x: number; y: number; r: number; presence: number }) => void;
+  /** ms after mount before the lens grows in (after the headline's reveal). */
+  introDelay?: number;
+  /** ms after mount when the lens leaves the centre and starts drifting (the "Drag me" label shows then). */
+  releaseDelay?: number;
+};
+
+const INTRO_MS = 750;
+
+// Ease out with a little overshoot, so the lens pops in like a drop of glass.
+const easeOutBack = (t: number) => {
+  const c1 = 1.5;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 };
 
 /**
@@ -15,7 +30,9 @@ type LensProps = {
  * pointer on a spring. It moves with transforms and asks the glass to render in
  * the same frame, so the refraction never trails the lens.
  */
-export const Lens = ({ size, bounds, track }: LensProps) => {
+export const Lens = ({ size, bounds, track, onFrame, introDelay = 1100, releaseDelay = 2000 }: LensProps) => {
+  const onFrameRef = useRef(onFrame);
+  onFrameRef.current = onFrame;
   const glassRef = useRef<Glass | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
 
@@ -31,6 +48,14 @@ export const Lens = ({ size, bounds, track }: LensProps) => {
     let idleSince = performance.now();
     let raf = 0;
     let last = performance.now();
+    const introAt = performance.now() + (reduced ? 0 : introDelay);
+    // Until release the lens sits still in the middle of the hero; then it glides off.
+    const releaseAt = performance.now() + (reduced ? 0 : releaseDelay);
+    let released = false;
+    const centre = () => {
+      const b = box();
+      return { x: b.width / 2 - size / 2, y: b.height / 2 - size / 2 };
+    };
 
     const box = () => area.getBoundingClientRect();
     // The headline's box, in the area's coordinates: the lens drifts over the
@@ -55,10 +80,18 @@ export const Lens = ({ size, bounds, track }: LensProps) => {
       const y = l.top + l.height * (0.5 + 0.3 * Math.sin(t * 0.71 + 0.6)) - size / 2;
       return { x, y };
     };
-    Object.assign(pos, driftAt(performance.now() / 1000));
+    Object.assign(pos, reduced ? driftAt(performance.now() / 1000) : centre());
     Object.assign(target, pos);
 
+    const release = () => {
+      if (released) return;
+      released = true;
+      idleSince = -Infinity;
+      host.classList.add('is-live');
+    };
+
     const onDown = (event: PointerEvent) => {
+      release();
       dragging = true;
       host.setPointerCapture(event.pointerId);
       const b = box();
@@ -85,8 +118,10 @@ export const Lens = ({ size, bounds, track }: LensProps) => {
       const dt = Math.min(0.032, (now - last) / 1000);
       last = now;
       const b = box();
+      if (!released && now >= releaseAt) release();
+      if (!released) Object.assign(target, centre());
       // After a moment idle, glide back to the headline and sweep over it.
-      if (!dragging && !reduced && now - idleSince > 1800) Object.assign(target, driftAt(now / 1000));
+      if (released && !dragging && !reduced && now - idleSince > 1800) Object.assign(target, driftAt(now / 1000));
       target.x = Math.max(-size * 0.25, Math.min(b.width - size * 0.75, target.x));
       target.y = Math.max(-size * 0.25, Math.min(b.height - size * 0.75, target.y));
       // Critically-damped-ish spring: quick to follow a drag, soft when drifting.
@@ -97,7 +132,19 @@ export const Lens = ({ size, bounds, track }: LensProps) => {
       pos.x += pos.vx * dt;
       pos.y += pos.vy * dt;
       // A pure translate: the glass sizes itself from the element's box on screen.
-      host.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0)`;
+      // Grows in from nothing after the headline has revealed.
+      const p = reduced ? 1 : Math.max(0, Math.min(1, (now - introAt) / INTRO_MS));
+      const grow = p >= 1 ? 1 : Math.max(0, easeOutBack(p));
+      host.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0) scale(${grow.toFixed(4)})`;
+      host.style.visibility = grow < 0.001 ? 'hidden' : '';
+      // Whatever sits behind (the hero's beams) updates first, then the glass
+      // captures it: lens, light and refraction all land in the same frame.
+      onFrameRef.current?.({
+        x: pos.x + size / 2,
+        y: pos.y + size / 2,
+        r: (size / 2) * Math.max(0.001, grow),
+        presence: Math.min(1, p * 1.4)
+      });
       glassRef.current?.render();
       raf = requestAnimationFrame(tick);
     };
@@ -110,7 +157,7 @@ export const Lens = ({ size, bounds, track }: LensProps) => {
       host.removeEventListener('pointerup', onUp);
       host.removeEventListener('pointercancel', onUp);
     };
-  }, [bounds, track, size]);
+  }, [bounds, track, size, introDelay, releaseDelay]);
 
   return (
     <div ref={hostRef} className="lens" style={{ width: size, height: size }}>

@@ -452,6 +452,8 @@ type SceneEntry = {
   behind: boolean;
   box?: BoxStyle;
   painter?: Painter;
+  /** Own corner radius (layout px) of an image, canvas or video, so it's drawn rounded like on screen. */
+  radius?: number;
 };
 
 // Everything the capture needs that only changes when the DOM does. Shared by
@@ -493,6 +495,9 @@ const rebuildScene = () => {
         if (box) (isBehind ? behind : front).push({ node, kind: 'box', clips, behind: isBehind, box });
       }
       if (node.hasAttribute('data-glass-text')) entry = { node, kind: 'text', clips, behind: isBehind };
+    }
+    if (entry && (entry.kind === 'image' || entry.kind === 'canvas' || entry.kind === 'video')) {
+      entry.radius = parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0;
     }
     if (entry) (isBehind ? behind : front).push(entry);
   });
@@ -556,6 +561,27 @@ export type Backdrop = {
   live: boolean;
 };
 
+const animatingInside = (node: HTMLElement) => {
+  if (typeof node.getAnimations !== 'function') return false;
+  try {
+    return node.getAnimations({ subtree: true }).some((a) => a.playState === 'running');
+  } catch {
+    return false;
+  }
+};
+
+// One value per animation frame, shared by every glass rendering in it.
+let stamp = 0;
+let stampAt = -1;
+const frameStamp = () => {
+  const now = performance.now();
+  if (now - stampAt > 4) {
+    stamp++;
+    stampAt = now;
+  }
+  return stamp;
+};
+
 // The cheap half of a capture: what overlaps the glass, in paint order, plus a
 // fingerprint of everything that affects the picture. No pixels are touched.
 export const collectBackdrop = (
@@ -598,6 +624,11 @@ export const collectBackdrop = (
     if (entry.kind === 'image') parts.push((node as HTMLImageElement).currentSrc || (node as HTMLImageElement).src);
     if (entry.kind === 'box') parts.push(entry.box!.key);
     if (entry.kind === 'text') parts.push(node.textContent?.length ?? 0);
+    // Text and boxes are fingerprinted by their own box, but what's inside can
+    // move without it (letters animating in, a gradient transition). While any
+    // CSS or Web Animation runs inside, the fingerprint changes every frame so the
+    // capture follows it.
+    if ((entry.kind === 'text' || entry.kind === 'box') && animatingInside(node)) parts.push('anim', frameStamp());
     if (entry.painter?.signature) parts.push(entry.painter.signature(node));
   }
   return { view: { left, top, width, height }, items, background: bg, signature: parts.join('|'), live };
@@ -612,6 +643,20 @@ const sourceRect = (img: HTMLImageElement, boxW: number, boxH: number) => {
   const sw = boxW / scale;
   const sh = boxH / scale;
   return { sx: (nw - sw) / 2, sy: (nh - sh) / 2, sw, sh };
+};
+
+// Clips to a media element's own rounded corners, in its frame (call after inFrame).
+const clipOwnRadius = (
+  ctx: CanvasRenderingContext2D,
+  node: Element,
+  frame: Frame,
+  at: { x: number; y: number; w: number; h: number },
+  radius: number | undefined
+) => {
+  if (!radius) return;
+  ctx.beginPath();
+  roundRect(ctx, at.x, at.y, at.w, at.h, radiusIn(node, frame, radius));
+  ctx.clip();
 };
 
 // The expensive half: repaints the backdrop into the 2D capture.
@@ -649,11 +694,15 @@ export const paintBackdrop = (ctx: CanvasRenderingContext2D, backdrop: Backdrop,
       } else if (kind === 'text') {
         paintText(ctx, node, view);
       } else if (kind === 'canvas') {
-        const at = inFrame(ctx, frameOf(node, rect));
+        const frame = frameOf(node, rect);
+        const at = inFrame(ctx, frame);
+        clipOwnRadius(ctx, node, frame, at, entry.radius);
         ctx.drawImage(node as HTMLCanvasElement, at.x, at.y, at.w, at.h);
       } else if (kind === 'video') {
         const video = node as HTMLVideoElement;
-        const at = inFrame(ctx, frameOf(node, rect));
+        const frame = frameOf(node, rect);
+        const at = inFrame(ctx, frame);
+        clipOwnRadius(ctx, node, frame, at, entry.radius);
         const fit = getComputedStyle(video).objectFit;
         if (fit === 'cover' && video.videoWidth > 0) {
           const s = Math.max(at.w / video.videoWidth, at.h / video.videoHeight);
@@ -665,7 +714,9 @@ export const paintBackdrop = (ctx: CanvasRenderingContext2D, backdrop: Backdrop,
         }
       } else if (kind === 'image') {
         const img = node as HTMLImageElement;
-        const at = inFrame(ctx, frameOf(node, rect));
+        const frame = frameOf(node, rect);
+        const at = inFrame(ctx, frame);
+        clipOwnRadius(ctx, node, frame, at, entry.radius);
         const { sx, sy, sw, sh } = sourceRect(img, img.offsetWidth, img.offsetHeight);
         ctx.drawImage(img, sx, sy, sw, sh, at.x, at.y, at.w, at.h);
       } else if (kind === 'painter' && painter) {

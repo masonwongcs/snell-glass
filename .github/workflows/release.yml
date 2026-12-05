@@ -1,0 +1,69 @@
+# Publishes snell-glass to npm when a GitHub release is published.
+#
+# Release flow: bump the version (npm version patch|minor|major), push the commit
+# and tag, then publish a GitHub release for that tag. The tag must match
+# package.json ("v0.2.0" or "0.2.0" for version 0.2.0). A release marked as a
+# pre-release goes out under the "next" dist-tag instead of "latest".
+#
+# Auth: npm trusted publishing (OIDC), so no token is stored. Set it up once on
+# npmjs.com → snell-glass → Settings → Trusted publisher → GitHub Actions, with
+# this repo and the workflow file name "release.yml". Until then, an NPM_TOKEN
+# repository secret (an npm automation token) works as a fallback.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write # OIDC for trusted publishing and provenance
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check the release tag matches package.json
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$VERSION" ]; then
+            echo "::error::Release tag $GITHUB_REF_NAME does not match package.json version $VERSION. Bump the version with npm version, then tag that commit."
+            exit 1
+          fi
+
+      - run: pnpm typecheck
+
+      - run: pnpm build
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            npm publish --provenance --access public --tag next
+          else
+            npm publish --provenance --access public
+          fi
