@@ -1,22 +1,27 @@
-# Publishes snell-glass to npm when a GitHub release is published.
+# Releases snell-glass when a new version lands on main.
 #
-# Release flow: bump the version (npm version patch|minor|major), push the commit
-# and tag, then publish a GitHub release for that tag. The tag must match
-# package.json ("v0.2.0" or "0.2.0" for version 0.2.0). A release marked as a
-# pre-release goes out under the "next" dist-tag instead of "latest".
+# Release flow: bump "version" in package.json as part of a PR (npm version
+# patch|minor|major; .npmrc stops it making a local tag) and merge it. On the
+# push to main this workflow sees the version isn't on npm yet, then:
+#   1. typechecks, builds and publishes it to npm (with provenance),
+#   2. tags the merge commit vX.Y.Z and creates a GitHub release with notes.
+# Pushes that don't change the version do nothing. A pre-release version
+# (e.g. 0.3.0-beta.1) goes out under the "next" dist-tag, marked pre-release.
 #
-# Auth: npm trusted publishing (OIDC), so no token is stored. Set it up once on
-# npmjs.com → snell-glass → Settings → Trusted publisher → GitHub Actions, with
-# this repo and the workflow file name "release.yml". Until then, an NPM_TOKEN
-# repository secret (an npm automation token) works as a fallback.
+# Auth: npm trusted publishing (OIDC), set up on npmjs.com for this repo and the
+# workflow file "release.yml", so no token is stored. An NPM_TOKEN repository
+# secret still works as a fallback.
 name: Release
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+    paths: [package.json]
+  # Re-run by hand, e.g. after a failed publish.
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # create the tag and the GitHub release
   id-token: write # OIDC for trusted publishing and provenance
 
 concurrency:
@@ -24,46 +29,78 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - name: Is this version new?
+        id: version
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          case "$VERSION" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
+          if [ "$(npm view "$NAME@$VERSION" version --prefer-online 2>/dev/null)" = "$VERSION" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "$NAME@$VERSION is already on npm."
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "$NAME@$VERSION is new: releasing."
+          fi
+
+      - uses: pnpm/action-setup@v6
+        if: steps.version.outputs.published == 'false'
         with:
           version: 9
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
+        if: steps.version.outputs.published == 'false'
         with:
           node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org
 
       # Trusted publishing needs npm 11.5.1 or later.
-      - run: npm install -g npm@latest
+      - if: steps.version.outputs.published == 'false'
+        run: npm install -g npm@latest
 
-      - run: pnpm install --frozen-lockfile
+      - if: steps.version.outputs.published == 'false'
+        run: pnpm install --frozen-lockfile
 
-      - name: Check the release tag matches package.json
-        run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          VERSION="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$VERSION" ]; then
-            echo "::error::Release tag $GITHUB_REF_NAME does not match package.json version $VERSION. Bump the version with npm version, then tag that commit."
-            exit 1
-          fi
+      - if: steps.version.outputs.published == 'false'
+        run: pnpm typecheck
 
-      - run: pnpm typecheck
-
-      - run: pnpm build
+      - if: steps.version.outputs.published == 'false'
+        run: pnpm build
 
       - name: Publish to npm
+        if: steps.version.outputs.published == 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           if [ "$PRERELEASE" = "true" ]; then
             npm publish --provenance --access public --tag next
           else
             npm publish --provenance --access public
+          fi
+
+      # After the publish, so a failed publish never leaves a tag behind. Skips
+      # the tag or release if one already exists (e.g. on a re-run).
+      - name: Tag and create the GitHub release
+        if: steps.version.outputs.published == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            FLAGS="--generate-notes --verify-tag"
+            [ "$PRERELEASE" = "true" ] && FLAGS="$FLAGS --prerelease"
+            gh release create "$TAG" --title "$TAG" $FLAGS
           fi
