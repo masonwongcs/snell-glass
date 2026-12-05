@@ -77,6 +77,7 @@ be.
 | `<video>`                                                 | Automatically, live       | Same-origin, or CORS as for images                                         |
 | An element's background colour or `linear-gradient()`     | When tagged               | Add `data-glass-box` to that element                                       |
 | Text                                                      | When tagged               | Add `data-glass-text` to the element (or a container) holding it           |
+| Another glass underneath                                  | Automatically             | Drawn as a frosted stand-in of its shape; tag its label to show the words  |
 | `background-image: url(…)`, radial/conic gradients        | No                        | Use an `<img>` / `<canvas>`, or a [custom painter](#custom-painters)        |
 | Borders, `box-shadow`, SVG, icon fonts                    | No                        | A custom painter, or accept that they don't show                            |
 | CSS filters other than `brightness()`, blend modes        | Ignored                   | Drawn unfiltered                                                            |

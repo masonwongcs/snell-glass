@@ -443,7 +443,11 @@ const paintText = (
 
 // ---------------------------------------------------------------- scene
 
-type Kind = 'image' | 'canvas' | 'video' | 'box' | 'text' | 'painter';
+type Kind = 'image' | 'canvas' | 'video' | 'box' | 'text' | 'painter' | 'glass';
+
+// Every glass's tone, by its element, so other glasses can draw a stand-in for it.
+const glassTones = new WeakMap<HTMLElement, () => 'light' | 'dark'>();
+export const registerGlassTone = (element: HTMLElement, tone: () => 'light' | 'dark') => glassTones.set(element, tone);
 
 type SceneEntry = {
   node: HTMLElement;
@@ -480,7 +484,22 @@ const rebuildScene = () => {
   const textEntries = new Map<Element, { list: SceneEntry[]; entry: SceneEntry }>();
   document.querySelectorAll<HTMLElement>(selector).forEach((node) => {
     if (node.closest('[data-glass-ignore]')) return;
-    if (node instanceof HTMLCanvasElement && node.hasAttribute('data-snell-surface')) return;
+    // Another glass: its WebGL surface can't be read in step with this one, so it's
+    // drawn as a frosted stand-in of its shape (a glass never draws itself).
+    if (node instanceof HTMLCanvasElement && node.hasAttribute('data-snell-surface')) {
+      const host = node.parentElement;
+      if (host && !host.closest('[data-glass-ignore]')) {
+        const isBehind = stackSide(host) ?? false;
+        const list = isBehind ? behind : front;
+        // Below the glass's own tagged text or boxes, which were collected first
+        // when the host itself is tagged.
+        const first = list.findIndex((e) => host.contains(e.node));
+        const standIn: SceneEntry = { node: host, kind: 'glass', clips: clipsFrom(host.parentElement), behind: isBehind };
+        if (first < 0) list.push(standIn);
+        else list.splice(first, 0, standIn);
+      }
+      return;
+    }
     // Inside a text container its words are already drawn by that container,
     // but its own fill or media isn't: add those just below the container's text
     // (a code block's background, an inline image), never its words again.
@@ -637,6 +656,13 @@ export const collectBackdrop = (
     if (entry.kind === 'video' && (node as HTMLVideoElement).readyState < 2) return;
     const chain = chainOf(node);
     if (chain.opacity <= 0.01 || chain.warp) return;
+    // Only glasses underneath this one show through it: lower in the stack, or
+    // level with it and earlier in the page.
+    if (entry.kind === 'glass') {
+      const ownZ = chainOf(glass).z;
+      const later = glass.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING;
+      if (chain.z > ownZ || (chain.z === ownZ && later && !node.contains(glass))) return;
+    }
     items.push({ entry, rect, chain, order });
   });
   items.sort((a, b) => Number(b.entry.behind) - Number(a.entry.behind) || a.chain.z - b.chain.z || a.order - b.order);
@@ -651,6 +677,7 @@ export const collectBackdrop = (
     parts.push(Math.round(chain.opacity * 1000), Math.round(chain.brightness * 1000), chain.z);
     if (entry.kind === 'image') parts.push((node as HTMLImageElement).currentSrc || (node as HTMLImageElement).src);
     if (entry.kind === 'box') parts.push(entry.box!.key);
+    if (entry.kind === 'glass') parts.push(glassTones.get(node)?.() ?? 'light', getComputedStyle(node).borderTopLeftRadius);
     if (entry.kind === 'text') parts.push(node.textContent?.length ?? 0);
     // Text and boxes are fingerprinted by their own box, but what's inside can
     // move without it (letters animating in, a gradient transition). While any
@@ -687,6 +714,45 @@ const clipOwnRadius = (
   ctx.clip();
 };
 
+// What another glass looks like from behind this one: its rounded shape, frosted
+// in its tone, with a bright rim and a soft drop shadow. Not refracted, but close
+// enough at a glance, and it never depends on the order glasses render in.
+const paintGlassStandIn = (ctx: CanvasRenderingContext2D, node: HTMLElement, rect: DOMRect) => {
+  const frame = frameOf(node, rect);
+  const at = inFrame(ctx, frame);
+  const css = getComputedStyle(node).borderTopLeftRadius.split(' ')[0] ?? '';
+  const w = node.offsetWidth || rect.width;
+  const h = node.offsetHeight || rect.height;
+  const cssPx = css.endsWith('%') ? (parseFloat(css) / 100) * Math.min(w, h) : parseFloat(css) || 0;
+  const r = radiusIn(node, frame, cssPx);
+  const dark = glassTones.get(node)?.() === 'dark';
+
+  const shape = () => {
+    ctx.beginPath();
+    roundRect(ctx, at.x, at.y, at.w, at.h, r);
+  };
+  ctx.save();
+  shape();
+  ctx.shadowColor = dark ? 'rgba(0, 0, 0, 0.35)' : 'rgba(20, 20, 20, 0.16)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  const fill = ctx.createLinearGradient(0, at.y, 0, at.y + at.h);
+  if (dark) {
+    fill.addColorStop(0, 'rgba(58, 58, 62, 0.82)');
+    fill.addColorStop(1, 'rgba(28, 28, 32, 0.88)');
+  } else {
+    fill.addColorStop(0, 'rgba(255, 255, 255, 0.86)');
+    fill.addColorStop(1, 'rgba(246, 246, 248, 0.74)');
+  }
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.restore();
+  shape();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.95)';
+  ctx.stroke();
+};
+
 // The expensive half: repaints the backdrop into the 2D capture.
 export const paintBackdrop = (ctx: CanvasRenderingContext2D, backdrop: Backdrop, scaleX: number, scaleY: number) => {
   const { left, top, width, height } = backdrop.view;
@@ -719,6 +785,8 @@ export const paintBackdrop = (ctx: CanvasRenderingContext2D, backdrop: Backdrop,
           ctx.fillStyle = gradient;
           ctx.fill();
         }
+      } else if (kind === 'glass') {
+        paintGlassStandIn(ctx, node, rect);
       } else if (kind === 'text') {
         paintText(ctx, node, view);
       } else if (kind === 'canvas') {

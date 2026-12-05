@@ -1,6 +1,6 @@
 {
   "name": "snell-glass",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Liquid glass effect for the web (Apple-style liquid glass UI): real Snell's-law refraction, dispersion and rim light over live content in WebGL2, for React or plain JS, in every modern browser, Safari included.",
   "keywords": [
     "liquid glass",

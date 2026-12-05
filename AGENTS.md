@@ -31,6 +31,8 @@ Tagging a whole article with `data-glass-text` is fine: images and `data-glass-b
 still drawn, under its text.
 
 A glass never captures its own element or children (they sit on top of it), so tagging them only matters to other glasses.
+Another glass underneath shows as a frosted stand-in of its shape (light or dark by its `tone`), not refracted; tag
+its label with `data-glass-text` if the words should show through too.
 
 ## Install and use
 

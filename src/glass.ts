@@ -1,4 +1,11 @@
-import { collectBackdrop, paintBackdrop, releaseScene, resetFrameCache, retainScene } from './backdrop';
+import {
+  collectBackdrop,
+  paintBackdrop,
+  registerGlassTone,
+  releaseScene,
+  resetFrameCache,
+  retainScene
+} from './backdrop';
 import { FRAG, VERT } from './shader';
 
 export type GlassOptions = {
@@ -155,6 +162,7 @@ export const createGlass = (element: HTMLElement, initial: GlassOptions = {}): G
   element.prepend(canvas);
 
   const tone = () => options.tone ?? DEFAULTS.tone;
+  registerGlassTone(element, tone);
   const applyFallback = (on: boolean) => {
     const t = tone();
     element.style.background = on ? FALLBACK[t].background : 'transparent';
