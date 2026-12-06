@@ -43,19 +43,25 @@ npm i snell-glass
 React (`react` >= 17 is an optional peer dependency):
 
 ```tsx
-import { SnellGlass } from 'snell-glass/react';
+import { SnellGlass, SnellGlassGroup } from 'snell-glass/react';
 
-<SnellGlass className="nav" wash={0.85} radius={999}>…children render on top…</SnellGlass>;
+<SnellGlass className="nav" preset="nav" radius={999}>…children render on top…</SnellGlass>;
 // props: every option below, plus `as` (element type, default 'div') and normal HTML attributes.
-// ref gives the Glass handle: { element, ready, set, render, destroy }.
+// ref gives the Glass handle: { element, ready, tone, set, render, destroy }.
+
+<SnellGlassGroup merge={24}>
+  <button data-glass-shape>Back</button>
+  <button data-glass-shape>Next</button>
+</SnellGlassGroup>;
 ```
 
 Vanilla:
 
 ```ts
-import { createGlass } from 'snell-glass';
+import { createGlass, createGlassGroup } from 'snell-glass';
 
 const glass = createGlass(element, { ior: 1.5 }); // element keeps its children; the glass is drawn behind them
+const group = createGlassGroup(container, { merge: 24 }); // its [data-glass-shape] descendants merge
 glass.set({ frost: 1 }); // any option, any time
 glass.destroy(); // on unmount
 ```
@@ -65,15 +71,26 @@ The element needs a size (width/height from CSS or content). Its own CSS `border
 
 ## Options (all optional)
 
-`tone` 'light' | 'dark' · `radius` px · `ior` 1.5 (1 = no bending) · `depth` 50 · `bezel` 36 · `dispersion` 0.14 ·
-`frost` 0..1 (animatable) · `blur` 9 · `wash` 0.35 (raise to ~0.85 for readable labels on busy content) ·
-`saturation` 1.1 · `shine` 1 · `lightFollow` 0.8 · `paused` false · `backdrop` element (default `document.body`;
-only content inside it is drawn) · `background` colour under everything (default: the page background) ·
-`liveInterval` 33 ms.
+`preset` 'nav' | 'button' | 'card' | 'lens' | 'panel' (explicit options override it) · `tone` 'light' | 'dark' |
+'auto' (auto picks by the brightness behind; the element gets `data-glass-tone` for label CSS) · `tint` CSS colour,
+alpha = strength · `radius` px or `[tl, tr, br, bl]` · `ior` 1.5 (1 = no bending) · `depth` 50 · `bezel` 36 ·
+`bezelProfile` 'squircle' | 'circle' | 'chamfer' · `dispersion` 0.14 · `frost` 0..1 (animatable) · `blur` 9 ·
+`wash` 0.35 (raise to ~0.85 for readable labels on busy content) · `saturation` 1.1 · `shine` 1 · `lightAngle` -33
+(degrees clockwise from up) · `lightFollow` 0.8 · `interactive` false (press glow and grow) · `pressScale` 1.05 ·
+`paused` false · `backdrop` element (default `document.body`; only content inside it is drawn) · `background`
+colour under everything (default: the page background) · `liveInterval` 33 ms · `maxDpr` 2 · callbacks `onReady()`,
+`onFallback(reason)`, `onToneChange(tone)`.
 
-Starting points: navigation bar / pill `wash: 0.85, depth: 44, bezel: 30`; floating card `tone: 'dark', wash: 0.95,
-radius: 32`; magnifier lens `wash: 0.05, depth: 90, bezel: 110, dispersion: 0.24, radius: 999`; frosted panel
-`frost: 0.85, blur: 12, wash: 0.4`.
+Starting points: use the presets: `preset="nav"` for a navigation bar / pill, `"button"` for a pressable button
+(add `tint` for a coloured one), `"card"` for a floating dark card, `"lens"` for a magnifier, `"panel"` for a
+frosted panel.
+
+## Merging glass (groups)
+
+For shapes that should melt together (a toolbar whose buttons join and split), use a group instead of separate
+glasses: `<SnellGlassGroup merge={24}>` (or `createGlassGroup(container, { merge: 24 })`) and mark each shape
+inside with `data-glass-shape`. The container needs a size but no background; the shapes must sit inside its box.
+Up to 16 shapes. All the options above apply, plus `merge` (px, default 20) and `shapes` (selector).
 
 ## Moving things
 
@@ -106,3 +123,7 @@ invalidateBackdrop(); // force a re-capture after a change the glass can't detec
 3. Cross-origin images have `crossorigin="anonymous"`, and WebGL canvases have `preserveDrawingBuffer`.
 4. In React, the component unmounts cleanly (SnellGlass handles `destroy`); in vanilla, call `destroy()`.
 5. Without WebGL2 the element falls back to a CSS `backdrop-filter` glass, so text on it should still be legible.
+6. With `tone: 'auto'`, label colours follow `[data-glass-tone]` (or `onToneChange`), or they'll be unreadable on
+   one of the tones.
+7. Many glasses close together (a toolbar, a segmented control) are one `SnellGlassGroup`, not separate glasses:
+   browsers allow ~16 WebGL contexts per page, and a group uses one. Its container covers where its shapes can go.

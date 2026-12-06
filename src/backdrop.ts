@@ -97,7 +97,29 @@ const mul = (p: ChainInfo['lin'], a: number, b: number, c: number, d: number): C
 // Ancestor walks, memoized for one capture. Items share most of their ancestors,
 // so each element's computed style is read once per frame, not once per walk.
 const chainCache = new Map<Element, ChainInfo>();
-export const resetFrameCache = () => chainCache.clear();
+// Element boxes, shared the same way: every glass rendering in one frame sees
+// the same page, so each element is measured once per frame, not once per glass.
+const rectCache = new Map<Element, DOMRect>();
+let cachedStamp: number | null = -1;
+// The frame's own timestamp: the same for every requestAnimationFrame callback
+// in a frame, unlike a clock, so glasses that render far apart still share.
+const frameTime = () => (typeof document !== 'undefined' && document.timeline ? document.timeline.currentTime : null);
+/** Starts a new frame's caches. Within one frame it's a no-op unless forced (a manual render after a move). */
+export const resetFrameCache = (force = false) => {
+  const now = Number(frameTime() ?? performance.now());
+  if (!force && now === cachedStamp) return;
+  cachedStamp = now;
+  chainCache.clear();
+  rectCache.clear();
+};
+const rectOf = (el: Element) => {
+  let rect = rectCache.get(el);
+  if (!rect) {
+    rect = el.getBoundingClientRect();
+    rectCache.set(el, rect);
+  }
+  return rect;
+};
 
 const chainOf = (el: Element | null): ChainInfo => {
   if (!el) return ROOT_CHAIN;
@@ -212,7 +234,7 @@ const clipsFrom = (node: HTMLElement | null): ClipCandidate[] => {
 // Intersects the canvas clip with each overflow box that actually cuts into the item.
 const applyClips = (ctx: CanvasRenderingContext2D, candidates: ClipCandidate[], box: DOMRect) => {
   for (const { node, radius } of candidates) {
-    const outer = node.getBoundingClientRect();
+    const outer = rectOf(node);
     const inset = Math.min(radius, outer.width / 2, outer.height / 2);
     if (
       box.left >= outer.left + inset &&
@@ -233,13 +255,20 @@ const applyClips = (ctx: CanvasRenderingContext2D, candidates: ClipCandidate[], 
   }
 };
 
-const roundRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
+const roundRect = (
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number | number[]
+) => {
   if (ctx.roundRect) {
     ctx.roundRect(x, y, w, h, r);
     return;
   }
-  // Safari before 16.
-  const rr = Math.min(r, w / 2, h / 2);
+  // Safari before 16 (one radius for every corner).
+  const rr = Math.min(typeof r === 'number' ? r : (r[0] ?? 0), w / 2, h / 2);
   ctx.moveTo(x + rr, y);
   ctx.arcTo(x + w, y, x + w, y + h, rr);
   ctx.arcTo(x + w, y + h, x, y + h, rr);
@@ -445,9 +474,24 @@ const paintText = (
 
 type Kind = 'image' | 'canvas' | 'video' | 'box' | 'text' | 'painter' | 'glass';
 
-// Every glass's tone, by its element, so other glasses can draw a stand-in for it.
-const glassTones = new WeakMap<HTMLElement, () => 'light' | 'dark'>();
-export const registerGlassTone = (element: HTMLElement, tone: () => 'light' | 'dark') => glassTones.set(element, tone);
+// How every glass looks, by its element, so other glasses can draw a stand-in
+// for it. A group's shapes each stand in on their own, with the group's look.
+export type GlassLook = {
+  tone: () => 'light' | 'dark';
+  tint: () => string | undefined;
+  shapes?: () => HTMLElement[];
+};
+const glassLooks = new WeakMap<HTMLElement, GlassLook>();
+const shapeOwner = new WeakMap<HTMLElement, HTMLElement>();
+export const registerGlassLook = (element: HTMLElement, look: GlassLook) => {
+  glassLooks.set(element, look);
+  scene.dirty = true;
+};
+export const unregisterGlassLook = (element: HTMLElement) => {
+  glassLooks.delete(element);
+  scene.dirty = true;
+};
+const lookOf = (node: HTMLElement) => glassLooks.get(node) ?? glassLooks.get(shapeOwner.get(node)!);
 
 type SceneEntry = {
   node: HTMLElement;
@@ -494,9 +538,13 @@ const rebuildScene = () => {
         // Below the glass's own tagged text or boxes, which were collected first
         // when the host itself is tagged.
         const first = list.findIndex((e) => host.contains(e.node));
-        const standIn: SceneEntry = { node: host, kind: 'glass', clips: clipsFrom(host.parentElement), behind: isBehind };
-        if (first < 0) list.push(standIn);
-        else list.splice(first, 0, standIn);
+        const shapes = glassLooks.get(host)?.shapes?.() ?? [host];
+        const standIns = shapes.map((shape): SceneEntry => {
+          if (shape !== host) shapeOwner.set(shape, host);
+          return { node: shape, kind: 'glass', clips: clipsFrom(shape.parentElement), behind: isBehind };
+        });
+        if (first < 0) list.push(...standIns);
+        else list.splice(first, 0, ...standIns);
       }
       return;
     }
@@ -572,7 +620,7 @@ export const retainScene = () => {
     attributes: true,
     // Not style/class: animations change those every frame. Style-only changes
     // (a new background on a box) are picked up by the once-a-second rebuild.
-    attributeFilter: ['src', 'data-glass-box', 'data-glass-text', 'data-glass-ignore']
+    attributeFilter: ['src', 'data-glass-box', 'data-glass-text', 'data-glass-ignore', 'data-glass-shape']
   });
   scene.dirty = true;
 };
@@ -684,7 +732,7 @@ export const collectBackdrop = (
   scene.entries.forEach((entry, order) => {
     const { node } = entry;
     if (!node.isConnected || glass.contains(node) || !scope.contains(node)) return;
-    const rect = node.getBoundingClientRect();
+    const rect = rectOf(node);
     if (rect.width < 1 || rect.height < 1 || !intersects(rect, left, top, right, bottom)) return;
     if (entry.kind === 'image') {
       const img = node as HTMLImageElement;
@@ -714,7 +762,11 @@ export const collectBackdrop = (
     parts.push(Math.round(chain.opacity * 1000), Math.round(chain.brightness * 1000), chain.z);
     if (entry.kind === 'image') parts.push((node as HTMLImageElement).currentSrc || (node as HTMLImageElement).src);
     if (entry.kind === 'box') parts.push(entry.box!.key);
-    if (entry.kind === 'glass') parts.push(glassTones.get(node)?.() ?? 'light', getComputedStyle(node).borderTopLeftRadius);
+    if (entry.kind === 'glass') {
+      const look = lookOf(node);
+      const style = getComputedStyle(node);
+      parts.push(look?.tone() ?? 'light', look?.tint() ?? '', style.borderRadius);
+    }
     if (entry.kind === 'text') parts.push(node.textContent?.length ?? 0);
     // Text and boxes are fingerprinted by their own box, but what's inside can
     // move without it (letters animating in, a gradient transition). While any
@@ -757,12 +809,19 @@ const clipOwnRadius = (
 const paintGlassStandIn = (ctx: CanvasRenderingContext2D, node: HTMLElement, rect: DOMRect) => {
   const frame = frameOf(node, rect);
   const at = inFrame(ctx, frame);
-  const css = getComputedStyle(node).borderTopLeftRadius.split(' ')[0] ?? '';
+  const style = getComputedStyle(node);
   const w = node.offsetWidth || rect.width;
   const h = node.offsetHeight || rect.height;
-  const cssPx = css.endsWith('%') ? (parseFloat(css) / 100) * Math.min(w, h) : parseFloat(css) || 0;
-  const r = radiusIn(node, frame, cssPx);
-  const dark = glassTones.get(node)?.() === 'dark';
+  const r = (
+    ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius'] as const
+  ).map((prop) => {
+    const css = style[prop].split(' ')[0] ?? '';
+    const px = css.endsWith('%') ? (parseFloat(css) / 100) * Math.min(w, h) : parseFloat(css) || 0;
+    return radiusIn(node, frame, px);
+  });
+  const look = lookOf(node);
+  const dark = look?.tone() === 'dark';
+  const tint = look?.tint();
 
   const shape = () => {
     ctx.beginPath();
@@ -784,6 +843,14 @@ const paintGlassStandIn = (ctx: CanvasRenderingContext2D, node: HTMLElement, rec
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.restore();
+  if (tint) {
+    ctx.save();
+    shape();
+    ctx.globalAlpha *= 0.6;
+    ctx.fillStyle = tint;
+    ctx.fill();
+    ctx.restore();
+  }
   shape();
   ctx.lineWidth = 1;
   ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.95)';
