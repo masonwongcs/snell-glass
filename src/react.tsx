@@ -11,22 +11,26 @@ import {
   useRef
 } from 'react';
 
-import { createGlass, type Glass, type GlassOptions } from './glass';
+import { createGlass, createGlassGroup, type Glass, type GlassGroupOptions, type GlassOptions } from './glass';
 
 // useLayoutEffect warns during server rendering; the glass only runs in the browser.
 const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-export type SnellGlassProps = GlassOptions &
-  Omit<HTMLAttributes<HTMLElement>, 'children'> & {
-    /** The element to render. Default 'div'. */
-    as?: ElementType;
-    children?: ReactNode;
-    className?: string;
-    style?: CSSProperties;
-  };
+type ElementProps = Omit<HTMLAttributes<HTMLElement>, 'children'> & {
+  /** The element to render. Default 'div'. */
+  as?: ElementType;
+  children?: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+};
+
+export type SnellGlassProps = GlassOptions & ElementProps;
+export type SnellGlassGroupProps = GlassGroupOptions & ElementProps;
 
 const OPTION_KEYS = [
+  'preset',
   'tone',
+  'tint',
   'radius',
   'frost',
   'blur',
@@ -34,18 +38,28 @@ const OPTION_KEYS = [
   'dispersion',
   'depth',
   'bezel',
+  'bezelProfile',
   'wash',
   'saturation',
   'shine',
+  'lightAngle',
   'lightFollow',
+  'interactive',
+  'pressScale',
   'paused',
   'backdrop',
   'background',
-  'liveInterval'
-] as const satisfies readonly (keyof GlassOptions)[];
+  'liveInterval',
+  'maxDpr',
+  'onReady',
+  'onFallback',
+  'onToneChange',
+  'merge',
+  'shapes'
+] as const satisfies readonly (keyof GlassGroupOptions)[];
 
-const split = (props: SnellGlassProps) => {
-  const options: GlassOptions = {};
+const split = (props: SnellGlassGroupProps) => {
+  const options: GlassGroupOptions = {};
   const rest: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(props)) {
     if ((OPTION_KEYS as readonly string[]).includes(key)) (options as Record<string, unknown>)[key] = value;
@@ -54,8 +68,11 @@ const split = (props: SnellGlassProps) => {
   return { options, rest };
 };
 
-/** Liquid glass as a React element. Options update live without re-creating the glass. */
-export const SnellGlass = forwardRef(function SnellGlass(props: SnellGlassProps, ref: ForwardedRef<Glass | null>) {
+const useSurface = (
+  props: SnellGlassGroupProps,
+  ref: ForwardedRef<Glass | null>,
+  create: (element: HTMLElement, options: GlassGroupOptions) => Glass
+) => {
   const { options, rest } = split(props);
   const { as: Tag = 'div', children, ...attrs } = rest as { as?: ElementType; children?: ReactNode };
   const elementRef = useRef<HTMLElement | null>(null);
@@ -66,7 +83,7 @@ export const SnellGlass = forwardRef(function SnellGlass(props: SnellGlassProps,
   useIsoLayoutEffect(() => {
     const element = elementRef.current;
     if (!element) return;
-    const glass = createGlass(element, optionsRef.current);
+    const glass = create(element, optionsRef.current);
     glassRef.current = glass;
     return () => {
       glass.destroy();
@@ -86,6 +103,22 @@ export const SnellGlass = forwardRef(function SnellGlass(props: SnellGlassProps,
       {children}
     </Tag>
   );
+};
+
+/** Liquid glass as a React element. Options update live without re-creating the glass. */
+export const SnellGlass = forwardRef(function SnellGlass(props: SnellGlassProps, ref: ForwardedRef<Glass | null>) {
+  return useSurface(props, ref, createGlass);
 });
 
-export type { Glass, GlassOptions };
+/**
+ * Several glass shapes that melt together when they come close. Mark each shape
+ * inside it with `data-glass-shape` (or pass a `shapes` selector).
+ */
+export const SnellGlassGroup = forwardRef(function SnellGlassGroup(
+  props: SnellGlassGroupProps,
+  ref: ForwardedRef<Glass | null>
+) {
+  return useSurface(props, ref, createGlassGroup);
+});
+
+export type { Glass, GlassGroupOptions, GlassOptions };
