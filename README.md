@@ -13,6 +13,8 @@ into each other like liquid as they come close. See the [changelog](./CHANGELOG.
 
 **[Live demo →](https://www.masonwongcs.com/snell-glass)**
 
+https://github.com/user-attachments/assets/53aa628f-6401-4615-80dd-155d5bba9f44
+
 ```bash
 npm i snell-glass
 ```
