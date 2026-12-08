@@ -11,9 +11,9 @@ What you get: refraction with a squircle, circular or chamfered edge; frost; tin
 itself from what's behind; press feedback; per-corner radii; ready-made presets; and **groups** whose shapes melt
 into each other like liquid as they come close. See the [changelog](./CHANGELOG.md) for what's new.
 
-**[Live demo →](https://www.masonwongcs.com/snell-glass)**
+![demo](https://www.masonwongcs.com/snell-glass/demo.gif)
 
-https://github.com/user-attachments/assets/53aa628f-6401-4615-80dd-155d5bba9f44
+**[Live demo](https://www.masonwongcs.com/snell-glass)**
 
 ```bash
 npm i snell-glass
